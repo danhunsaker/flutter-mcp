@@ -6,7 +6,7 @@
 
 const { execa } = require('execa');
 const which = require('which');
-const ora = require('ora');
+const ora = require('ora').default;
 const path = require('path');
 const fs = require('fs');
 
@@ -33,33 +33,46 @@ async function findPython() {
   return null;
 }
 
+async function findPipx() {
+  let cmd = 'pipx';
+
+  try {
+    await which(cmd);
+    await execa(cmd, ['--version']);
+    return cmd;
+  } catch (e) {
+    return null;
+  }
+}
+
 async function installFlutterMCP(pythonCmd, forceInstall = false) {
   const spinner = ora('Checking Flutter MCP Server installation...').start();
   
+  // Check if already installed
+  if (!forceInstall) {
+    try {
+      await execa(pythonCmd, ['-m', 'flutter_mcp', '--version']);
+      spinner.succeed('Flutter MCP Server is ready');
+      return true;
+    } catch (e) {
+      // Not installed, continue with installation
+    }
+  }
+  
+  // Install using pip
+  spinner.text = 'Installing Flutter MCP Server from PyPI...';
+  
+  // For npx usage, install to user directory to avoid permission issues
+  const isNpx = process.env.npm_execpath && process.env.npm_execpath.includes('npx');
+  const pipArgs = ['-m', 'pip', 'install', '--user', 'flutter-mcp'];
+  const userArgs = pipArgs;
+  
+  if (!isNpx) {
+    // For global install, try without --user first
+    pipArgs.splice(pipArgs.indexOf('--user'), 1);
+  }
+  
   try {
-    // Check if already installed
-    if (!forceInstall) {
-      try {
-        await execa(pythonCmd, ['-m', 'flutter_mcp', '--version']);
-        spinner.succeed('Flutter MCP Server is ready');
-        return true;
-      } catch (e) {
-        // Not installed, continue with installation
-      }
-    }
-    
-    // Install using pip
-    spinner.text = 'Installing Flutter MCP Server from PyPI...';
-    
-    // For npx usage, install to user directory to avoid permission issues
-    const isNpx = process.env.npm_execpath && process.env.npm_execpath.includes('npx');
-    const pipArgs = ['-m', 'pip', 'install', '--user', 'flutter-mcp'];
-    
-    if (!isNpx) {
-      // For global install, try without --user first
-      pipArgs.splice(pipArgs.indexOf('--user'), 1);
-    }
-    
     await execa(pythonCmd, pipArgs, {
       stdio: 'inherit'
     });
@@ -67,9 +80,27 @@ async function installFlutterMCP(pythonCmd, forceInstall = false) {
     spinner.succeed('Flutter MCP Server installed successfully');
     return true;
   } catch (error) {
-    spinner.fail('Failed to install Flutter MCP Server');
-    console.error(error.message);
-    return false;
+    try {
+      spinner.warn('Failed global install; trying user scope...');
+      await execa(pythonCmd, userArgs, {
+        stdio: 'inherit'
+      });
+      spinner.succeed('Flutter MCP Server installed successfully');
+      return true;
+    } catch (error) {
+      try {
+        spinner.warn('Failed user install; trying pipx...');
+        await execa(await findPipx(), ['install', 'flutter-mcp'], {
+          stdio: 'inherit'
+        });
+        spinner.succeed('Flutter MCP Server installed successfully');
+        return true;
+      } catch (error) {
+        spinner.fail('Failed to install Flutter MCP Server');
+        console.error(error.message);
+        return false;
+      }
+    }
   }
 }
 
